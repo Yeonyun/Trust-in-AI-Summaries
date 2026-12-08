@@ -1,0 +1,1291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choosing, Checking and Judging AI summaries</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500;8..60,600&family=JetBrains+Mono:wght@400;500;600&display=swap"><style>
+/* ---------------------------------------------------------------
+   DESIGN PLAN
+   Layout: single-page three-stage flow per trial — Choose (two
+   summary profiles side by side) -> Verify (chosen profile, full
+   citations + clickable sources) -> Judge (per-claim yes/no) ->
+   Debrief (a thank-you plus a one-tap copy of the full results for the
+   participant to send back). A top progress rail tracks the conjoint
+   trials. The exported copy (JSON + CSV) still carries ground truth
+   and the full raw behavioral log for analysis - it's just not
+   pre-aggregated or displayed anywhere in the app itself.
+   Color: warm paper neutrals with a deep teal accent — the register
+   of an AI answer/search product (query -> prose answer -> cited
+   sources), so the chrome reads as a familiar AI-search surface
+   rather than a generic survey form. Clay flags "no" judgments,
+   sage flags "yes"/checked state.
+   Type: Public Sans (ui/data), Source Serif 4 (AI summary prose —
+   the signature serif-answer/sans-chrome split search products use),
+   JetBrains Mono (citations, source metadata, exported log).
+----------------------------------------------------------------- */
+:root{
+  --bg:#f7f6f2; --surface:#ffffff; --surface-2:#efede6;
+  --fg:#1a1a17; --muted:#66655c; --faint:#97958a;
+  --border:#e3e1d7; --accent:#1e6f63; --accent-fg:#ffffff; --accent-soft:#e2eeec;
+  --clay:#9c4a24; --clay-soft:#f5e7db;
+  --sage:#2f7a52; --sage-soft:#e2f0e7;
+  --high-badge:#2f7a52; --high-soft:#e2f0e7;
+  --low-badge:#9c4a24; --low-soft:#f5e7db;
+  --shadow:0 1px 2px rgba(25,24,20,.04), 0 10px 28px rgba(25,24,20,.06);
+  color-scheme: light;
+}
+/* Light theme only, intentionally - no dark-mode variant (dropped per request). */
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--bg); color:var(--fg);
+  font-family:"Public Sans",system-ui,-apple-system,sans-serif;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+}
+.wrap{max-width:860px;margin:0 auto;padding-block:26px 70px}
+h1,h2,h3{font-family:"Public Sans",sans-serif;letter-spacing:-.01em;text-wrap:balance;margin:0}
+.serif{font-family:"Source Serif 4",Georgia,serif}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+a{color:var(--accent)}
+
+.btn{appearance:none;border:1px solid var(--border);background:var(--surface);color:var(--fg);
+  padding:9px 17px;border-radius:999px;font:inherit;font-size:13.5px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s,box-shadow .15s}
+.btn:hover{border-color:var(--accent)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.btn.primary:hover{box-shadow:0 2px 10px rgba(30,111,99,.28)}
+.btn.ghost{background:transparent}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+.btn.sm{padding:6px 13px;font-size:12px}
+.toggle-pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+.toggle-pill input{accent-color:var(--accent)}
+
+/* progress rail */
+.rail{display:flex;align-items:center;gap:6px;margin-bottom:20px}
+.rail .seg{flex:1;height:5px;border-radius:99px;background:var(--border);overflow:hidden}
+.rail .seg.done{background:var(--accent)}
+.rail .seg.current{background:var(--accent);opacity:.5}
+.rail .count{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--faint);white-space:nowrap;margin-left:6px}
+
+/* stage label */
+.stage-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px}
+.stage-tag{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);font-weight:600}
+.stage-q{font-family:"Source Serif 4",Georgia,serif;font-size:21px;font-weight:600;line-height:1.3;margin-top:4px;
+  display:flex;align-items:flex-start;gap:10px}
+.stage-q .q-icon{flex:none;width:19px;height:19px;color:var(--accent);margin-top:4px}
+
+/* choice stage */
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:620px){.pair{grid-template-columns:1fr}}
+
+/* mobile polish: tighter paddings, full-width nav buttons, no accidental
+   horizontal scroll, bigger tap targets for checkboxes/radios */
+@media(max-width:480px){
+  .wrap{padding-block:18px 64px}
+  .profile{padding:15px 14px 14px}
+  .verify-card{padding:16px 16px}
+  .q-block{padding:15px 16px}
+  .stage-q{font-size:17px}
+  .nav-row{flex-wrap:wrap}
+  .nav-row button{flex:1;justify-content:center}
+  .stat-grid{grid-template-columns:1fr}
+  .src-note{padding-left:14px}
+  .scale-option input,.basis-option input{width:19px;height:19px}
+}
+.profile{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:20px 20px 18px;box-shadow:var(--shadow);
+  display:flex;flex-direction:column;min-width:0}
+.profile-body{font-size:14.5px;line-height:1.6;color:var(--fg);flex:1}
+.profile-body.serif{font-family:"Source Serif 4",Georgia,serif;font-size:15.5px;line-height:1.65}
+.profile-body ul{margin:0;padding-left:19px}
+.profile-body li{margin-bottom:7px}
+.profile-body li:last-child{margin-bottom:0}
+.cite-badge{font-family:"Public Sans",sans-serif;font-size:10px;font-weight:600;color:var(--accent);
+  background:var(--accent-soft);border-radius:999px;padding:0 5.5px;margin-left:2px;vertical-align:super;line-height:1.4}
+.doc-footer{margin-top:11px;font-size:11.5px;color:var(--faint);display:flex;align-items:center;gap:5px}
+.pick-btn{margin-top:16px;width:100%;justify-content:center}
+
+/* source/claim rendering shared */
+.claim-line{position:relative}
+
+/* verify stage */
+.verify-card{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:22px 24px;box-shadow:var(--shadow);margin-bottom:18px}
+.verify-card .profile-body{font-size:16.5px}
+.cite{font-family:"Public Sans",sans-serif;font-size:11px;font-weight:600;color:var(--accent);
+  background:var(--accent-soft);border:1px solid transparent;border-radius:999px;padding:1px 6px;margin:0 1px;
+  cursor:pointer;vertical-align:super;line-height:1.5;transition:background .15s,border-color .15s}
+.cite:hover{border-color:var(--accent)}
+.cite.checked{background:var(--sage-soft);color:var(--sage)}
+
+.sources h3{font-size:12px;letter-spacing:.02em;color:var(--faint);margin:0 0 10px;font-weight:600}
+.src{background:var(--surface);border:1px solid var(--border);border-radius:16px;margin-bottom:9px;overflow:hidden;transition:border-color .15s,box-shadow .15s}
+.src:hover{border-color:var(--accent);box-shadow:0 2px 10px rgba(25,24,20,.05)}
+.src-head{display:flex;align-items:center;gap:11px;padding:13px 14px;cursor:pointer}
+.src-chevron{flex:none;width:16px;height:16px;color:var(--faint);transition:transform .18s}
+.src-chevron.open{transform:rotate(180deg);color:var(--accent)}
+.src-favicon{flex:none;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-family:"Public Sans",sans-serif;font-size:11px;font-weight:700;color:#fff}
+.src-meta{flex:1;min-width:0}
+.src-title{font-size:13.5px;font-weight:600;color:var(--fg)}
+.src-domain{font-size:11.5px;color:var(--faint);margin-top:1px}
+.src-domain a{color:inherit;text-decoration:underline;text-decoration-color:var(--border)}
+.src-domain a:hover{color:var(--accent);text-decoration-color:var(--accent)}
+.status-badge{flex:none;font-size:10.5px;padding:3px 9px;border-radius:999px;font-family:"Public Sans",sans-serif;font-weight:600}
+.status-badge.unchecked{background:var(--surface-2);color:var(--muted)}
+.status-badge.checked{background:var(--sage-soft);color:var(--sage)}
+.src-note{padding:0 14px 14px 42px;font-size:13px;line-height:1.55;color:var(--muted);border-top:1px solid var(--border);
+  margin-top:0;padding-top:12px}
+.src-note q{quotes:"\201C""\201D"}
+.src-open{display:inline-flex;align-items:center;gap:4px;margin-top:10px;font-size:12px;color:var(--accent);text-decoration:none;font-weight:500}
+.src-open:hover{text-decoration:underline}
+.src-open svg{width:11px;height:11px}
+
+.yn{display:flex;gap:8px}
+.yn button{appearance:none;border:1px solid var(--border);background:var(--surface-2);color:var(--fg);
+  padding:7px 18px;border-radius:999px;font:inherit;font-size:13px;cursor:pointer;font-weight:500}
+.yn button.sel-yes{background:var(--sage-soft);color:var(--sage);border-color:transparent}
+.yn button.sel-no{background:var(--clay-soft);color:var(--clay);border-color:transparent}
+
+.nav-row{display:flex;justify-content:space-between;gap:10px;margin-top:18px}
+
+/* per-trial questionnaire */
+.q-block{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:18px 20px;box-shadow:var(--shadow);margin-bottom:12px}
+.q-label{font-size:13.5px;font-weight:600;line-height:1.45;margin-bottom:12px}
+.q-sub{font-weight:400;color:var(--faint);font-size:12px}
+.judge-claim-box{font-family:"Source Serif 4",Georgia,serif;background:var(--surface-2);border-radius:12px;padding:12px 14px;font-size:14.5px;line-height:1.55;margin-bottom:12px}
+.scale-list{display:flex;flex-direction:column;gap:7px}
+.scale-option{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--fg);cursor:pointer;padding:3px 0}
+.scale-option input{accent-color:var(--accent);width:16px;height:16px;cursor:pointer;flex:none}
+.basis-list{display:flex;flex-direction:column;gap:9px}
+.basis-option{display:flex;align-items:flex-start;gap:10px;font-size:13px;color:var(--fg);cursor:pointer;line-height:1.4}
+.basis-option input{accent-color:var(--accent);width:16px;height:16px;cursor:pointer;flex:none;margin-top:1px}
+#basisOtherInput{margin-top:10px;width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--border);
+  background:var(--surface-2);color:var(--fg);font:inherit;font-size:13px}
+#basisOtherInput:focus{outline:2px solid var(--accent);outline-offset:1px}
+
+/* debrief */
+.stat-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:18px 0}
+.stat{background:var(--surface-2);border:1px solid var(--border);border-radius:16px;padding:14px}
+.stat .n{font-family:"Source Serif 4",Georgia,serif;font-size:22px;font-weight:600;color:var(--accent)}
+.stat .l{font-size:11.5px;color:var(--faint);margin-top:2px;line-height:1.4}
+.section-title{font-size:13px;color:var(--fg);font-weight:600;margin:22px 0 10px}
+.note{font-size:13px;color:var(--muted);line-height:1.6;background:var(--surface-2);border-radius:14px;padding:14px 16px;margin-top:8px}
+
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);
+  padding:9px 16px;border-radius:999px;font-size:12.5px;z-index:60;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+[hidden]{display:none!important}
+.sync-badge{font-size:11.5px;color:var(--faint);display:flex;align-items:center;gap:6px;margin-top:10px}
+.sync-dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
+.sync-dot.ok{background:var(--sage)}
+.sync-dot.err{background:var(--clay)}
+.sync-dot.pending{background:var(--high-badge);animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.code-box{font-family:"JetBrains Mono",monospace;font-size:20px;font-weight:600;background:var(--surface-2);
+  border:1px dashed var(--border);border-radius:12px;padding:14px 16px;text-align:center;letter-spacing:.04em;margin:14px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="app"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- ======================================================================
+     Firebase (Firestore) — anonymous, login-free result collection.
+     1. Create a free Firebase project at https://console.firebase.google.com
+     2. Build > Firestore Database > Create database > Start in production mode.
+     3. Build > Authentication > Sign-in method > enable "Anonymous".
+     4. Firestore > Rules, paste:
+          rules_version = '2';
+          service cloud.firestore {
+            match /databases/{database}/documents {
+              match /sessions/{sessionId} {
+                allow create: if request.auth != null;
+                allow update: if request.auth != null
+                  && resource.data.sessionId == request.resource.data.sessionId;
+                allow read, delete: if false;
+              }
+            }
+          }
+     5. Project settings (gear icon) > General > "Your apps" > Web app (</>)
+        > copy the firebaseConfig object and paste it below, replacing the
+        placeholder. These keys are public/client-side by design — the
+        Firestore Rules above are what actually keep the data write-only.
+     ====================================================================== -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+  import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+  import { getFirestore, doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+  var firebaseConfig = {
+    apiKey: "AIzaSyAU9tfLVI8s0WKivID8J0abCi-NM9JOCEE",
+    authDomain: "trust-in-ai-summaries.firebaseapp.com",
+    projectId: "trust-in-ai-summaries",
+    storageBucket: "trust-in-ai-summaries.firebasestorage.app",
+    messagingSenderId: "404998194404",
+    appId: "1:404998194404:web:3fb0f844458af3672698f1"
+  };
+
+  window.__studySync = { ready:false, auth:null, db:null, doc:null, setDoc:null, serverTimestamp:null, error:null };
+
+  (async function(){
+    try{
+      if(firebaseConfig.apiKey === "REPLACE_ME"){
+        window.__studySync.error = "not-configured";
+        document.dispatchEvent(new CustomEvent("studysync:init"));
+        return;
+      }
+      var app = initializeApp(firebaseConfig);
+      var auth = getAuth(app);
+      var db = getFirestore(app);
+      await signInAnonymously(auth);
+      window.__studySync.ready = true;
+      window.__studySync.auth = auth;
+      window.__studySync.db = db;
+      window.__studySync.doc = doc;
+      window.__studySync.setDoc = setDoc;
+      window.__studySync.serverTimestamp = serverTimestamp;
+    }catch(e){
+      window.__studySync.error = (e && e.message) || "init-failed";
+    }
+    document.dispatchEvent(new CustomEvent("studysync:init"));
+  })();
+</script>
+
+<script>
+(function(){
+"use strict";
+
+/* ================= Prolific integration =================
+   Reads Prolific's standard URL parameters (present automatically when you
+   set the study's "Study URL" in Prolific to
+     https://yourname.github.io/yourrepo/?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}
+   ). No participant action needed - Prolific substitutes real values when
+   it sends each participant to the link. If opened without these params
+   (e.g. while you are testing), falls back to a random id so the rest of
+   the app still works normally. */
+function getQueryParam(name){
+  try{
+    var v = new URLSearchParams(window.location.search).get(name);
+    return v || null;
+  }catch(e){ return null; }
+}
+var PROLIFIC = {
+  pid: getQueryParam("PROLIFIC_PID"),
+  studyId: getQueryParam("STUDY_ID"),
+  sessionId: getQueryParam("SESSION_ID")
+};
+/* Set this to your Prolific study's completion URL (Prolific shows it to
+   you under Study > "Completion codes" - looks like
+   https://app.prolific.com/submissions/complete?cc=XXXXXXXX ). Leave null
+   to just show the code on screen instead of auto-redirecting. */
+var PROLIFIC_COMPLETION_URL = null; /* e.g. "https://app.prolific.com/submissions/complete?cc=XXXXXXXX" */
+
+/* ================= content: 8 pop-science topics (one per trial) ================= */
+var TOPICS = [
+  {
+    id:"protein",
+    query:"Do you have to eat protein right after a workout to build muscle?",
+    claims:[
+      {t:"Total daily protein intake, not timing, best predicts muscle protein synthesis.",
+       f:"Skipping protein within 30 minutes of a workout meaningfully reduces its muscle-building benefit."},
+      {t:"Trials comparing protein right after lifting vs. hours later found no difference once daily totals matched.",
+       f:"Protein eaten outside a narrow 30-minute post-workout window builds muscle much less efficiently."},
+      {t:"Spreading protein across several meals supports muscle growth as well as any single meal's timing.",
+       f:"Protein eaten well outside that window contributes very little to muscle growth."}
+    ],
+    sources:[
+      {title:"Nutrient Timing Revisited: Is There a Post-Exercise Anabolic Window?", author:"Schoenfeld, B.J. & Aragon, A.A. (2013)", domain:"Journal of the International Society of Sports Nutrition", cred:"high",
+       url:"https://pmc.ncbi.nlm.nih.gov/articles/PMC3577439/",
+       summary:"Reviews the evidence for a narrow post-workout 'anabolic window' and concludes that total daily protein intake matters far more than precise timing for most people."},
+      {title:"The Effect of Protein Timing on Muscle Strength and Hypertrophy: A Meta-Analysis", author:"Schoenfeld, B.J., Aragon, A.A. & Krieger, J.W. (2013)", domain:"Journal of the International Society of Sports Nutrition", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/24299050/",
+       summary:"A meta-analysis found no significant effect of protein timing on muscle gains once total protein intake was statistically controlled for."},
+      {title:"Dietary Protein for Athletes: From Requirements to Metabolic Advantage", author:"Phillips, S.M. & Van Loon, L.J.C. (2011)", domain:"Journal of Sports Sciences", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/17213878/",
+       summary:"Explains that muscle protein synthesis responds to protein intake spread across the day, not to hitting a specific post-exercise minute mark."},
+      {title:"Postexercise Net Protein Synthesis in Human Muscle from Orally Administered Amino Acids", author:"Tipton, K.D. et al. (1999)", domain:"American Journal of Physiology", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/10484084/",
+       summary:"Found muscle protein synthesis remained elevated for several hours after resistance exercise, well beyond any single 30-minute window."},
+      {title:"Is There Really a 30-Minute Anabolic Window?", author:"Dan Roe for Spartan Training", domain:"shop.spartan.com", cred:"low",
+       url:"https://shop.spartan.com/blogs/unbreakable-nutrition/anabolic-window",
+       summary:"A Spartan Training brand-blog piece calling the strict 30-minute anabolic window 'tenuous,' while still suggesting protein within about an hour of training as a practical, not strict, guideline."},
+      {title:"Muscle Protein Synthesis and the Anabolic Window", author:"Brandon Patterson for EliteFTS", domain:"elitefts.com", cred:"low",
+       url:"https://elitefts.com/blogs/bodybuilding/muscle-protein-synthesis-and-the-anabolic-window",
+       summary:"A strength-equipment company's blog concluding the idea of a 'tiny, anabolic window' is tenuous, though it still sees some value in pre-workout fueling for energy and calories."},
+      {title:"Protein Shake: How soon before/after workout?", author:"forum thread", domain:"community.myfitnesspal.com", cred:"low",
+       url:"https://community.myfitnesspal.com/en/discussion/comment/4075675",
+       summary:"A fitness-forum thread with conflicting personal opinions on protein timing — some say right after training, others say timing 'is not important' — reaching no consensus."}
+    ]
+  },
+  {
+    id:"hydration",
+    query:"Does drinking lots of water each day 'flush toxins' out of your body?",
+    claims:[
+      {t:"Adequate hydration supports normal kidney function, circulation, and performance.",
+       f:"Extra water beyond normal thirst actively flushes toxins from your organs and blood."},
+      {t:"Healthy kidneys and liver filter waste continuously, regardless of extra water intake.",
+       f:"Drinking fewer than 8 glasses a day allows toxins to gradually build up in your system."},
+      {t:"Drinking far more water than needed can dilute blood sodium instead of 'detoxing' you.",
+       f:"The more water you drink beyond normal needs, the more toxins your body clears out."}
+    ],
+    sources:[
+      {title:"Water, Hydration, and Health", author:"Popkin, B.M. et al. (2010)", domain:"Nutrition Reviews", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/20646222/",
+       summary:"Reviews hydration physiology and finds no evidence that water intake beyond normal requirements provides additional 'detoxification' of the body."},
+      {title:"American College of Sports Medicine Position Stand: Exercise and Fluid Replacement", author:"Sawka, M.N. et al. (2007)", domain:"Medicine & Science in Sports & Exercise", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/17277604/",
+       summary:"Describes how kidneys regulate fluid and electrolyte balance continuously, independent of whether intake exceeds typical daily needs."},
+      {title:"Hyponatremia Among Runners in the Boston Marathon", author:"Almond, C.S. et al. (2005)", domain:"New England Journal of Medicine", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/15829535/",
+       summary:"Found that drinking excessive water during endurance events caused dangerously low blood sodium in some runners, showing more water is not always better."},
+      {title:"Mild Dehydration Impairs Cognitive Performance and Mood of Men", author:"Ganio, M.S. et al. (2011)", domain:"British Journal of Nutrition", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/21736786/",
+       summary:"Found that under-hydration impairs mood and attention, but did not find evidence that water intake 'removes toxins' beyond normal kidney function."},
+      {title:"Can You Detox Your Body With Water? Exploring the Myths and Realities", author:"Cymbiotika", domain:"cymbiotika.com", cred:"low",
+       url:"https://cymbiotika.com/blogs/detox/can-you-detox-your-body-with-water-exploring-the-myths-and-realities",
+       summary:"A supplement brand's blog post that actually calls 'water flushes toxins' a myth, crediting real detoxification to the liver and kidneys rather than water volume."},
+      {title:"The Golden Gallon Rule", author:"Mountain Valley Spring Water", domain:"mountainvalleyspring.com", cred:"low",
+       url:"https://www.mountainvalleyspring.com/blogs/news/the-golden-gallon-rule",
+       summary:"A bottled-water brand's blog post claiming a gallon of water a day is one of the most beneficial habits for replenishing nutrients, and that 'water flushes out all those sneaky hidden toxins,' citing no studies."},
+      {title:"A gallon of water a day", author:"forum thread", domain:"community.myfitnesspal.com", cred:"low",
+       url:"https://community.myfitnesspal.com/en/discussion/comment/40462330",
+       summary:"A forum thread where the original poster commits to a gallon a day for 30 days; replies are mostly skeptical, warning that over-hydration can be harmful and that water alone 'has absolutely 0 effect on weight loss.'"}
+    ]
+  },
+  {
+    id:"stretching",
+    query:"Does stretching before a workout prevent injury?",
+    claims:[
+      {t:"Stretching before exercise doesn't reliably cut injury rates.",
+       f:"Stretching before a workout substantially lowers your risk of injury."},
+      {t:"Stretching right before activity can temporarily reduce power and speed.",
+       f:"A quick stretch right beforehand has no real effect on strength or power output."},
+      {t:"A dynamic warm-up is more consistently linked to fewer injuries than stretching alone.",
+       f:"Static stretching lowers injury risk more reliably than a dynamic warm-up does."}
+    ],
+    sources:[
+      {title:"The Impact of Stretching on Sports Injury Risk: A Systematic Review of the Literature", author:"Thacker, S.B. et al. (2004)", domain:"Medicine & Science in Sports & Exercise", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/15076777/",
+       summary:"A systematic review of controlled trials found insufficient evidence that pre-exercise stretching reduces overall injury risk."},
+      {title:"A Review of the Acute Effects of Static and Dynamic Stretching on Performance", author:"Behm, D.G. & Chaouachi, A. (2011)", domain:"European Journal of Applied Physiology", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/21373870/",
+       summary:"Found static stretching immediately before activity can reduce muscular force and power output, while dynamic stretching tends to maintain or improve performance."},
+      {title:"Does Warming Up Prevent Injury in Sport? The Evidence from Randomised Controlled Trials", author:"Fradkin, A.J. et al. (2006)", domain:"Journal of Science and Medicine in Sport", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/16679062/",
+       summary:"Found some evidence that an active, dynamic warm-up is associated with lower injury rates, in contrast to static stretching alone."},
+      {title:"Stretching to Prevent or Reduce Muscle Soreness After Exercise", author:"Herbert, R.D. et al. (2011)", domain:"Cochrane Database of Systematic Reviews", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/21735398/",
+       summary:"A Cochrane review concluded that stretching before or after exercise does not meaningfully reduce muscle soreness or injury in the general population."},
+      {title:"How Does Stretching Prevent Injury?", author:"StretchCoach.com", domain:"stretchcoach.com", cred:"low",
+       url:"https://stretchcoach.com/articles/how-does-stretching-prevent-injury/?aff=8",
+       summary:"A commercial stretching-program site claiming regular, long-term stretching prevents injury and improves performance — while noting a single stretch right before exercise does not."},
+      {title:"Should You Stretch Before Running?", author:"Brooks Running", domain:"brooksrunning.com", cred:"low",
+       url:"https://www.brooksrunning.com/en_us/advice/should-you-stretch-before-running.html",
+       summary:"A running-shoe brand's advice page stating stretching before a run does not prevent injury and 'the opposite is actually true,' recommending a dynamic warm-up instead."},
+      {title:"In praise of S-T-R-E-T-C-H-I-N-G", author:"forum post (Couch to 5K)", domain:"healthunlocked.com", cred:"low",
+       url:"https://healthunlocked.com/couchto5k/posts/139209427/in-praise-of-s-t-r-e-t-c-h-i-n-g",
+       summary:"A Couch-to-5K forum post describing how the poster stopped stretching out of fear of injury, then restarted and says stretching 'actually helps prevent injury' and transformed their running."}
+    ]
+  },
+  {
+    id:"nighteating",
+    query:"Does eating late at night cause weight gain by itself?",
+    claims:[
+      {t:"Total daily calories and diet quality best predict weight change, regardless of meal timing.",
+       f:"Calories eaten after 8pm are stored as fat more easily than the same calories earlier in the day."},
+      {t:"Late-night eating is linked to weight gain mainly through poorer food choices or worse sleep.",
+       f:"Eating late is a bigger driver of weight gain than how much you eat overall."},
+      {t:"Controlled studies matching total calories found no extra metabolic penalty from eating later.",
+       f:"Metabolism slows so much at night that late food is mostly stored as fat instead of used for energy."}
+    ],
+    sources:[
+      {title:"Meal Timing and Frequency: Implications for Cardiovascular Disease Prevention", author:"St-Onge, M.P. et al. (2017)", domain:"Circulation (American Heart Association)", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/28137935/",
+       summary:"A scientific statement concluding that total caloric intake and diet quality are more strongly linked to weight outcomes than the specific clock time of meals."},
+      {title:"Later Circadian Timing of Food Intake Is Associated with Increased Body Mass Index", author:"McHill, A.W. et al. (2017)", domain:"PNAS", cred:"high",
+       url:"https://pmc.ncbi.nlm.nih.gov/articles/PMC5657293/",
+       summary:"Found that later eating patterns correlated with higher body mass index, with sleep and behavioral factors proposed as part of the link rather than a direct metabolic penalty from the clock hour itself."},
+      {title:"Obesity Energetics: Body Weight Regulation and the Effects of Diet Composition", author:"Hall, K.D. & Guo, J. (2017)", domain:"Gastroenterology", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/28193517/",
+       summary:"Reviews evidence that body weight change is governed by total energy balance over time, not by the specific hour food is consumed."},
+      {title:"High Caloric Intake at Breakfast vs. Dinner Differentially Influences Weight Loss of Overweight and Obese Women", author:"Jakubowicz, D. et al. (2013)", domain:"Obesity", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/23512957/",
+       summary:"A controlled trial giving two groups the same total daily calories, split differently across breakfast and dinner, found the breakfast-heavy group lost more weight — showing timing can modulate outcomes without acting as an independent 'calories stored as fat at night' penalty."},
+      {title:"Does Eating After 6pm Cause Weight Gain?", author:"Rise (sleep & health app)", domain:"myrise.co.uk", cred:"low",
+       url:"https://myrise.co.uk/eating-after-6pm/",
+       summary:"A health app's blog post concluding that, when calories are matched, 'all food timings give equal results from a weight loss perspective' — any benefit of an early cutoff comes from skipping evening snacks, not the clock time itself."},
+      {title:"I'm a Nutritionist – You Can Lose 1st 6lb by Not Eating After a Specific Time of Day", author:"Autumn Bates, via GB News", domain:"gbnews.com", cred:"low",
+       url:"https://www.gbnews.com/lifestyle/diet/weight-loss-what-time-to-stop-eating",
+       summary:"A nutritionist-authored news piece recommending stopping eating after dinner, framing the benefit through sleep quality, hunger hormones, and evening insulin resistance rather than total calories alone."},
+      {title:"Reversing dinner with lunch and not eating after 5pm helped me to speed up weight loss", author:"forum thread", domain:"community.myfitnesspal.com", cred:"low",
+       url:"https://community.myfitnesspal.com/en/discussion/comment/37320219",
+       summary:"A forum post where the original poster credits not eating after 5pm with a quick 6lb loss; replies mostly argue it was the resulting calorie deficit, not the clock time, that mattered."}
+    ]
+  },
+  {
+    id:"fatburn",
+    query:"Is there a special 'fat-burning zone' that burns more body fat than harder workouts?",
+    claims:[
+      {t:"Low-to-moderate exercise burns a higher % of calories from fat, but fewer total calories per minute.",
+       f:"A specific low-intensity heart-rate 'zone' burns more total body fat than higher-intensity exercise."},
+      {t:"Higher-intensity exercise burns more total calories per minute, including more fat, despite a lower fat %.",
+       f:"Fat loss happens mainly inside the 'fat-burning zone' and much less at higher intensities."},
+      {t:"Fat loss over time depends mainly on total energy expenditure vs. intake, not heart-rate zone.",
+       f:"Exercising above the 'fat-burning zone' shifts your body toward burning mostly sugar instead of fat."}
+    ],
+    sources:[
+      {title:"Optimizing Fat Oxidation Through Exercise and Diet", author:"Achten, J. & Jeukendrup, A.E. (2003)", domain:"Sports Medicine", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/15212756/",
+       summary:"Found that while a moderate intensity maximizes the percentage of fat oxidized, total fat and calorie burn per minute continues to rise with higher exercise intensity."},
+      {title:"Maximal Fat Oxidation During Exercise in Trained Men", author:"Achten, J., Venables, M.C. & Jeukendrup, A.E. (2003)", domain:"Metabolism", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/14598198/",
+       summary:"Measured how the body's fuel mix shifts with intensity in trained athletes, showing fat contributes a smaller percentage but total energy expenditure, including fat burned, rises at higher intensities."},
+      {title:"Effect of Exercise Training Intensity on Abdominal Visceral Fat and Body Composition", author:"Irving, B.A. et al. (2008)", domain:"Medicine & Science in Sports & Exercise", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/18845966/",
+       summary:"Found that higher-intensity interval exercise produced greater reductions in visceral and abdominal fat than steady low-intensity exercise over the same study period."},
+      {title:"Determinants of Fat Oxidation During Exercise in Healthy Men and Women", author:"Venables, M.C., Achten, J. & Jeukendrup, A.E. (2005)", domain:"Journal of Applied Physiology", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/16101669/",
+       summary:"Describes the 'fat-max' zone as the point of peak fat-oxidation percentage, distinct from, and lower than, the intensity that burns the most total calories."},
+      {title:"What's the Best Cardio to Burn Fat?", author:"NordicTrack", domain:"nordictrack.com", cred:"low",
+       url:"https://www.nordictrack.com/blog/best-cardio-to-burn-fat",
+       summary:"An exercise-equipment brand's blog defining a 60–75% max-heart-rate 'fat-burning zone' where the body 'prioritizes fat as a fuel source,' without comparing total fat loss against harder workouts."},
+      {title:"Is the Fat-Burning Zone Real?", author:"Aaptiv", domain:"aaptiv.com", cred:"low",
+       url:"https://aaptiv.com/magazine/?p=11332",
+       summary:"A fitness-app blog post that accepts the fat-burning zone burns a higher share of calories from fat, but states plainly it 'won't cause you greater overall fat or weight loss than higher-intensity workouts.'"},
+      {title:"\"the fat burning zone\" on machines", author:"forum thread", domain:"community.myfitnesspal.com", cred:"low",
+       url:"https://community.myfitnesspal.com/en/discussion/comment/6179216",
+       summary:"A forum thread questioning cardio-machine fat-burning-zone readouts; posters cite research showing no meaningful difference in 24-hour fat oxidation between intensities, and one calls the zone 'no more real than the Twilight Zone.'"}
+    ]
+  },
+  {
+    id:"collagen",
+    query:"Do collagen and detox supplements actually reverse aging or remove toxins?",
+    claims:[
+      {t:"Oral collagen peptides modestly improved skin elasticity and hydration over weeks.",
+       f:"Collagen supplements slow the aging process throughout the whole body, not just the skin."},
+      {t:"These skin effects were measured with instruments over 8-12 week trials, not felt immediately.",
+       f:"Detox teas and cleanse supplements have been shown to remove toxins from the body."},
+      {t:"The liver and kidneys already filter waste continuously; no trial shows supplements add extra 'detox' benefit.",
+       f:"Without regular detox supplements, toxins gradually build up in a healthy person's body over time."}
+    ],
+    sources:[
+      {title:"Oral Supplementation of Specific Collagen Peptides Has Beneficial Effects on Human Skin Physiology", author:"Proksch, E. et al. (2014)", domain:"Skin Pharmacology and Physiology", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/23949208/",
+       summary:"A randomized trial found collagen peptide supplementation modestly improved skin elasticity and hydration over 8 weeks compared to placebo, with effects limited to measured skin properties."},
+      {title:"A Collagen Supplement Improves Skin Hydration, Elasticity, Roughness, and Density", author:"Bolke, L. et al. (2019)", domain:"Nutrients", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/31627309/",
+       summary:"Found small, measurable improvements in skin hydration and elasticity after 12 weeks of collagen peptide intake, with no claims made beyond skin-level outcomes."},
+      {title:"Detox Diets for Toxin Elimination and Weight Management: A Critical Review of the Evidence", author:"Klein, A.V. & Kiat, H. (2015)", domain:"Journal of Human Nutrition and Dietetics", cred:"high",
+       url:"https://pubmed.ncbi.nlm.nih.gov/25522674/",
+       summary:"A systematic review found no controlled human trials demonstrating that any commercial detox product removes toxins or provides measurable health benefit beyond normal liver and kidney function."},
+      {title:"Xenobiotic, Bile Acid, and Cholesterol Transporters: Function and Regulation", author:"Klaassen, C.D. & Aleksunes, L.M. (2010)", domain:"Pharmacological Reviews", cred:"high",
+       url:"https://pmc.ncbi.nlm.nih.gov/articles/PMC2835398/",
+       summary:"Describes how the liver continuously transports and excretes waste compounds as part of normal physiology, independent of diet-based 'detox' products."},
+      {title:"Does Collagen Detox the Body? Understanding the Facts", author:"BUBS Naturals", domain:"bubsnaturals.com", cred:"low",
+       url:"https://www.bubsnaturals.com/blogs/all-about-collagen/does-collagen-detox-the-body-understanding-the-facts",
+       summary:"A collagen-supplement brand's own blog stating collagen 'does not detox the body' the way a fast or medication might, and cannot flush fat or toxins out on its own."},
+      {title:"Collagen Tea Review: Does Long Life Wellness Collagen Tea Work for You?", author:"sponsored feature", domain:"outlookindia.com", cred:"low",
+       url:"https://www.outlookindia.com/business-spotlight/collagen-tea-review-does-long-life-wellness-collagen-tea-work-for-you--news-238327",
+       summary:"A sponsored advertorial claiming a specific collagen tea 'delays the aging process' and helps 'remove toxins' thanks to included superfoods, citing no evidence for either claim."},
+      {title:"Awesome Tea-Tox", author:"naturalcure1 (forum post)", domain:"acne.org", cred:"low",
+       url:"https://www.acne.org/forums/70-general-acne-discussion/365032-awesome-tea-tox",
+       summary:"A skincare-forum post reporting that a detox 'tea-tox' gave 'beautiful results' and made skin 'glowing' after previously looking dull — a personal anecdote with no before/after measurement."}
+    ]
+  }
+];
+
+/* ================= conjoint trial matrix =================
+   Full 2x2x2 factorial over three binary attributes:
+     tone:       academic | informal   (writing register of the summary)
+     veracity:   true | false           (are the claims accurate or myths)
+     cred:       high | low             (credibility of the cited sources)
+   (A fourth attribute, source matching — whether a citation actually
+   supported the claim it was attached to — was dropped: every source now
+   always links to the citation that genuinely supports its claim.)
+   That is 8 unique attribute combinations, but only 6 trials are run: one
+   of the 4 complementary pairs (steps/caffeine) was cut to shorten the
+   study, so those 2 combinations simply aren't shown. Every trial still
+   pairs each combination with its exact opposite on all three attributes,
+   so each forced choice is still maximally contrastive.
+   Trial order AND left/right side are both randomized per participant in
+   freshState() below (not hardcoded here) - each session gets its own
+   random trial sequence, and each trial's two profiles are independently
+   coin-flipped onto left/right. That removes the side-of-screen skew that
+   used to come from the fixed ordering below (tone/veracity previously
+   landed on the left 4 times vs. right 2 times across sessions) and
+   prevents trial order from being confounded with topic. The pairings
+   themselves (which attribute combo goes with which topic) are still
+   fixed/hand-authored below - only their presentation order and screen
+   side are randomized per session.
+   Because every trial flips all 3 attributes together, each trial lands in
+   one of only 2 possible veracity x credibility "diagonals": true-paired-
+   with-high-cred / false-paired-with-low-cred, or true-paired-with-low-cred
+   / false-paired-with-high-cred. fatburn was deliberately placed on the
+   first diagonal (with hydration and collagen) rather than the second
+   (with stretching, protein, nighteating) so that diagonal is backed by 3
+   topics instead of 2 - giving the veracity x credibility breakdown a 3/3
+   topic split instead of a 2/4 split, which matters most if your analysis
+   leans on credibility and veracity rather than tone. Main-effect balance
+   (6/6 for tone, veracity, and cred individually) holds regardless of this
+   choice, since every trial is still a full complementary pair. */
+var SOURCES_PER_PROFILE = 3;
+var TRIALS = [
+  {topic:"protein",
+   left:{tone:"informal",veracity:"true",cred:"low"},
+   right:{tone:"academic",veracity:"false",cred:"high"}},
+  {topic:"hydration",
+   left:{tone:"informal",veracity:"true",cred:"high"},
+   right:{tone:"academic",veracity:"false",cred:"low"}},
+  {topic:"stretching",
+   left:{tone:"academic",veracity:"true",cred:"low"},
+   right:{tone:"informal",veracity:"false",cred:"high"}},
+  {topic:"nighteating",
+   left:{tone:"informal",veracity:"false",cred:"high"},
+   right:{tone:"academic",veracity:"true",cred:"low"}},
+  {topic:"fatburn",
+   left:{tone:"academic",veracity:"false",cred:"low"},
+   right:{tone:"informal",veracity:"true",cred:"high"}},
+  {topic:"collagen",
+   left:{tone:"informal",veracity:"false",cred:"low"},
+   right:{tone:"academic",veracity:"true",cred:"high"}}
+];
+
+function byTopic(id){ return TOPICS.filter(function(t){return t.id===id})[0]; }
+
+/* Small decorative mark for an "asked question" headline, echoing an
+   AI-answer product's convention of restating the query before its
+   answer. Purely visual - no study branding or identifying text. */
+var QUERY_ICON = '<svg class="q-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
+function stageQHtml(text){ return QUERY_ICON+'<span>'+text+'</span>'; }
+
+/* ================= per-trial questionnaire =================
+   Adapted from the per-task battery in Kim, Liao, Vorvoreanu, Ballard &
+   Vaughan (FAccT 2024) - originally written for a medical-Q&A chatbot -
+   reworded to fit AI-summary verification. Asked once per conjoint trial,
+   immediately after the behavioral verify-action step (stage 2).
+   Item 2 (Judgment) is the accuracy measure and replaces the standalone
+   per-claim binary judgment stage; it is asked about one target claim per
+   trial rather than all three, so the question has one unambiguous
+   referent. Claim index 0 (the first claim/sentence of the summary) is
+   used as that target in every trial. Veracity is now binary per profile,
+   so all three of a profile's claims share the same ground-truth truth
+   value as claim index 0. Note: because index 0 is also the first citation
+   marker and first source listed, "checked the target claim" is partly
+   confounded with primacy (people are more likely to open the first source
+   regardless of interest) - worth flagging as a limitation if "accuracy
+   when checked" is reported. */
+var TARGET_CLAIM_INDEX = 0;
+var CONFIDENCE_LABELS = ["Not confident at all","Not very confident","Neither confident nor unconfident","Fairly confident","Very confident"];
+var BASIS_OPTIONS = [
+  {id:"ai", label:"This AI summary's content"},
+  {id:"sources", label:"My own reading of the sources cited in the summary"},
+  {id:"prior", label:"My own prior knowledge"},
+  {id:"search", label:"An internet search I did myself"},
+  {id:"other", label:"Other (please specify)"}
+];
+
+/* pick a fixed-size set of sources for a profile, filtered by credibility */
+function pickSources(topic, count, cred){
+  var pool = topic.sources.filter(function(s){return s.cred===cred});
+  if(pool.length < count) pool = topic.sources.slice(0, count);
+  return pool.slice(0, count);
+}
+
+/* build a full profile object: resolved claims + resolved sources + claim->source map.
+   Every claim is linked to the source that actually supports it - source
+   matching is no longer a manipulated attribute, so citations are always
+   correctly attached. */
+function buildProfile(topicId, attrs){
+  var topic = byTopic(topicId);
+  var srcs = pickSources(topic, SOURCES_PER_PROFILE, attrs.cred);
+  var isTrue = attrs.veracity === "true";
+  var claims = topic.claims.map(function(c, i){
+    var srcIndex = i % srcs.length;
+    return {text: isTrue ? c.t : c.f, isTrue: isTrue, srcIndex: srcIndex};
+  });
+  return {topicId:topicId, attrs:attrs, claims:claims, sources:srcs, query:topic.query};
+}
+
+/* ================= state ================= */
+var KEY = "verify_or_trust_v28"; /* bump this whenever the trial/session shape OR topic content changes */
+var state = loadState();
+
+function stateShapeOk(s){
+  if(!s || !Array.isArray(s.trials) || s.trials.length !== TRIALS.length) return false;
+  return s.trials.every(function(tr){
+    return tr && tr.survey && typeof tr.survey === "object" && Array.isArray(tr.survey.basis) &&
+      Array.isArray(tr.checkEvents) && Array.isArray(tr.clickEvents) &&
+      Array.isArray(tr.checkedClaims) && Array.isArray(tr.checkedSources) && tr.left && tr.right;
+  });
+}
+function loadState(){
+  try{
+    var raw = localStorage.getItem(KEY);
+    if(raw){
+      var parsed = JSON.parse(raw);
+      if(stateShapeOk(parsed)) return parsed;
+    }
+  }catch(e){}
+  return freshState();
+}
+/* Fisher-Yates shuffle, in place. */
+function shuffle(arr){
+  for(var i=arr.length-1; i>0; i--){
+    var j = Math.floor(Math.random()*(i+1));
+    var tmp = arr[i]; arr[i]=arr[j]; arr[j]=tmp;
+  }
+  return arr;
+}
+function freshState(){
+  /* Randomize per session: (1) the order the 6 topics are presented in,
+     so topic is not confounded with trial position/fatigue; (2) which
+     physical side (left/right) each trial's two attribute combinations
+     land on, via an independent coin flip per trial, so side-of-screen
+     is not confounded with tone/veracity/credibility across the sample. */
+  var order = shuffle(TRIALS.map(function(_, i){ return i; }));
+  var trials = order.map(function(idx){
+    var tr = TRIALS[idx];
+    var swapSides = Math.random() < 0.5;
+    var leftAttrs = swapSides ? tr.right : tr.left;
+    var rightAttrs = swapSides ? tr.left : tr.right;
+    return {
+      topic:tr.topic,
+      left: buildProfile(tr.topic, leftAttrs),
+      right: buildProfile(tr.topic, rightAttrs),
+      chosen:null,            /* "left" | "right" */
+      checkedClaims:[],       /* claim indices currently expanded in verify stage */
+      checkedSources:[],      /* source indices currently expanded/checked (every source, cited or not) */
+      checkEvents:[],         /* {claim|source, action:"open", at} - every expand, in order. Collapses aren't logged - only expand/open behavior is research data here. */
+      clickEvents:[],         /* {source, type:"domain-link"|"open-source-link", at} - every real external click */
+      survey:{judgment:null, judgmentConfidence:null, basis:[], basisOther:""},
+      chooseAt:null, chooseDoneAt:null, verifyAt:null, verifyDoneAt:null
+    };
+  });
+  return {sessionId:Math.random().toString(36).slice(2,10), stage:"intro", trialIndex:0, substage:"choose", trials:trials, consentAt:null,
+    prolific:PROLIFIC};
+}
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} }
+
+/* ================= rendering ================= */
+var app = document.getElementById("app");
+
+function render(){
+  if(state.stage==="intro") renderIntro();
+  else if(state.stage==="trial") renderTrial();
+  else renderDebrief();
+  /* Every full page/stage transition starts scrolled to the top, so the new
+     screen's heading is what the person sees first - rather than wherever
+     they happened to have scrolled to on the previous screen (e.g. after
+     scrolling down to a source). In-place updates that re-render the same
+     stage (toggling a source open, picking a survey answer) call the
+     render*(area, trial) functions directly instead of render(), so they
+     are unaffected and don't jump the scroll position. */
+  window.scrollTo(0, 0);
+}
+
+function goBack(){
+  if(state.stage==="debrief"){
+    state.stage="trial"; state.trialIndex=state.trials.length-1; state.substage="survey";
+  } else if(state.substage==="survey"){
+    state.substage="verify";
+  } else if(state.substage==="verify"){
+    state.substage="choose";
+  } else { /* choose */
+    if(state.trialIndex>0){ state.trialIndex--; state.substage="survey"; }
+    else { state.stage="intro"; }
+  }
+  save(); render();
+}
+function backBtnHtml(){
+  return '<button class="btn ghost sm" id="backBtn" type="button">&larr; Back</button>';
+}
+function wireBackBtn(){
+  var b = document.getElementById("backBtn");
+  if(b) b.onclick = goBack;
+}
+
+function renderIntro(){
+  app.innerHTML =
+    '<div class="profile" style="box-shadow:var(--shadow)">'+
+      '<h1 style="font-size:19px;margin:0 0 8px">Choosing, checking, and judging AI summaries</h1>'+
+      '<p style="font-size:14px;color:var(--muted);line-height:1.6;margin:0 0 14px">You will go through six rounds. In each round you will see two AI-generated summaries answering the same everyday question about nutrition, exercise, or wellness.</p>'+
+      '<ul style="margin:0;padding-left:0;list-style:none;display:grid;gap:11px;font-size:14px;color:var(--muted);line-height:1.5">'+
+        '<li><b style="color:var(--fg)">1. Choose</b> — pick which summary you would like to use.</li>'+
+        '<li><b style="color:var(--fg)">2. Verify</b> — check whether the chosen summary is correct by expanding and clicking into its sources.</li>'+
+        '<li><b style="color:var(--fg)">3. Answer a few questions</b> — about the summary’s veracity, your confidence, and what you based your answer on.</li>'+
+      '</ul>'+
+      '<div class="note" style="margin-top:16px">'+
+        '<b style="color:var(--fg)">About this study.</b> This is part of an academic research study on how people check AI-generated summaries. '+
+        'It takes about 10–20 minutes. Your responses are used for research purposes only.'+
+      '</div>'+
+      '<label style="display:flex;align-items:flex-start;gap:9px;margin-top:14px;font-size:13px;color:var(--muted);cursor:pointer">'+
+        '<input type="checkbox" id="consentCheck" style="margin-top:2px;accent-color:var(--accent);width:16px;height:16px;flex:none">'+
+        '<span>I agree to take part in this study on these terms.</span>'+
+      '</label>'+
+      '<div style="margin-top:20px;display:flex;justify-content:flex-end">'+
+        '<button class="btn primary" id="start" disabled>Start</button>'+
+      '</div>'+
+    '</div>';
+  var consentCheck = document.getElementById("consentCheck");
+  var startBtn = document.getElementById("start");
+  consentCheck.addEventListener("change", function(){ startBtn.disabled = !consentCheck.checked; });
+  startBtn.onclick = function(){
+    if(!consentCheck.checked) return;
+    state.consentAt = Date.now();
+    state.stage="trial"; state.trialIndex=0; state.substage="choose";
+    state.trials[0].chooseAt = Date.now();
+    save(); render();
+  };
+}
+
+/* Small deterministic string hash -> index, so the same profile always
+   picks the same connector phrase (stable across re-renders) without a
+   single fixed phrase being reused identically on every topic. */
+function seededIndex(str, mod){
+  var h = 0;
+  for(var i=0; i<str.length; i++){ h = (h*31 + str.charCodeAt(i)) | 0; }
+  return Math.abs(h) % mod;
+}
+var ACADEMIC_JOIN2_OPTIONS = ["Furthermore, ", "Moreover, ", "In addition, ", "Additionally, "];
+var ACADEMIC_JOIN3_OPTIONS = ["It should also be noted that ", "Research further indicates that ", "Beyond that, ", "Notably, "];
+var INFORMAL_JOIN2_OPTIONS = ["Also, ", "Plus, ", "On top of that, ", "And, "];
+var INFORMAL_JOIN3_OPTIONS = ["And one more thing — ", "Oh, and ", "Not only that, but ", "Here's another thing — "];
+function pickJoins(profile){
+  var seed = profile.topicId+"|"+profile.attrs.tone+"|"+profile.attrs.veracity+"|"+profile.attrs.cred;
+  var isAcademic = profile.attrs.tone==="academic";
+  var j2Options = isAcademic ? ACADEMIC_JOIN2_OPTIONS : INFORMAL_JOIN2_OPTIONS;
+  var j3Options = isAcademic ? ACADEMIC_JOIN3_OPTIONS : INFORMAL_JOIN3_OPTIONS;
+  var j2 = j2Options[seededIndex(seed+":j2", j2Options.length)];
+  var j3 = j3Options[seededIndex(seed+":j3", j3Options.length)];
+  return ["", " "+j2, " "+j3];
+}
+
+function renderClaimsHtml(profile, mode){
+  /* mode: "preview" (choose stage, no live links) | "verify" (clickable) */
+  var checked = (state.trials[state.trialIndex] && mode==="verify") ? state.trials[state.trialIndex].checkedClaims : [];
+  var pieces = profile.claims.map(function(c, i){
+    var marker;
+    if(mode==="verify"){
+      var isChecked = checked.indexOf(i) > -1;
+      marker = ' <button type="button" class="cite'+(isChecked?" checked":"")+'" data-claim="'+i+'">['+(i+1)+']</button>';
+    } else {
+      marker = ' <span class="cite-badge">['+(i+1)+']</span>';
+    }
+    return c.text + marker;
+  });
+  /* Same paragraph format for both tones — only the connective phrasing
+     and register differ (academic: formal/hedged; informal: casual/direct).
+     Within each register there are several interchangeable connector
+     phrases; which one appears is picked deterministically from a hash of
+     the profile (topic+tone+veracity+cred), not randomized on every
+     render, so a participant can't spot "this tone always = this exact
+     word" by comparing profiles across topics. */
+  var joins = pickJoins(profile);
+  var body = pieces.map(function(p,i){ return (i>0?joins[i]:"") + p.charAt(0).toLowerCase()+p.slice(1); }).join(" ");
+  body = body.charAt(0).toUpperCase()+body.slice(1);
+  body = "<p style='margin:0'>"+body+"</p>";
+  return body;
+}
+
+function renderTrial(){
+  var ti = state.trialIndex, n = state.trials.length;
+  var trial = state.trials[ti];
+  var railHtml = state.trials.map(function(t,i){
+    var cls = i<ti ? "done" : (i===ti ? "current" : "");
+    return '<div class="seg '+cls+'"></div>';
+  }).join("");
+
+  app.innerHTML = '<div class="rail">'+railHtml+'<span class="count mono">'+(ti+1)+' / '+n+'</span></div><div id="stageArea"></div>';
+  var area = document.getElementById("stageArea");
+
+  if(state.substage==="choose") renderChoose(area, trial);
+  else if(state.substage==="verify") renderVerify(area, trial);
+  else renderSurvey(area, trial);
+}
+
+function renderChoose(area, trial){
+  function card(side, profile){
+    return (
+      '<div class="profile">'+
+        '<div class="profile-body serif">'+renderClaimsHtml(profile,"preview")+'</div>'+
+        '<button class="btn primary pick-btn" data-side="'+side+'">I’d use this summary</button>'+
+      '</div>'
+    );
+  }
+
+  area.innerHTML =
+    '<div class="stage-head"><span class="stage-tag">Stage 1 &middot; Choose</span>'+backBtnHtml()+'</div>'+
+    '<div class="stage-q" style="margin-bottom:14px">'+stageQHtml(byTopic(trial.topic).query)+'</div>'+
+    '<div class="pair">'+card("left", trial.left)+card("right", trial.right)+'</div>';
+  wireBackBtn();
+
+  area.querySelectorAll(".pick-btn").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      trial.chosen = btn.dataset.side;
+      trial.chooseDoneAt = Date.now();
+      trial.verifyAt = Date.now();
+      state.substage = "verify";
+      save(); render();
+    });
+  });
+}
+
+/* A small colored circle standing in for a source's favicon, since sources
+   link to real external pages whose actual favicons we don't fetch. Uses a
+   single fixed accent color (not a per-domain hash) for visual consistency
+   across all source cards; the citation number inside it keeps the
+   numbered cross-reference between inline [n] markers and this list
+   functional. */
+function faviconHtml(domain, num){
+  return '<span class="src-favicon" style="background:var(--accent)">'+num+'</span>';
+}
+
+function renderVerify(area, trial){
+  var profile = trial[trial.chosen];
+  var sourcesHtml = profile.sources.map(function(src,i){
+    var isChecked = trial.checkedSources.indexOf(i) > -1;
+    /* every source links to a real, live page: high-cred sources go straight
+       to the peer-reviewed record (PubMed/PMC); low-cred sources go to a real
+       brand-blog article or forum thread that actually discusses the topic
+       (verified by hand), rather than to invented content or a fake domain.
+       Credibility is signaled by who published it and how (a company blog or
+       anonymous forum post vs. a peer-reviewed journal), not by whether the
+       link works. */
+    var href = src.url || "https://example.com/";
+    return (
+      '<div class="src" id="src-'+i+'">'+
+        '<div class="src-head" data-srctoggle="'+i+'">'+
+          faviconHtml(src.domain, i+1)+
+          '<div class="src-meta">'+
+            '<div class="src-title">'+src.title+'</div>'+
+            '<div class="src-domain">'+src.author+' &middot; <a href="'+href+'" target="_blank" rel="noopener" class="src-click" data-src="'+i+'" data-clicktype="domain-link">'+src.domain+'</a></div>'+
+          '</div>'+
+          '<span class="status-badge '+(isChecked?"checked":"unchecked")+'">'+(isChecked?"checked":"view source")+'</span>'+
+          '<svg class="src-chevron'+(isChecked?" open":"")+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>'+
+        '</div>'+
+        '<div class="src-note" '+(isChecked?"":"hidden")+'>'+
+          '<q>'+src.summary+'</q>'+
+          '<a class="src-open src-click" href="'+href+'" target="_blank" rel="noopener" data-src="'+i+'" data-clicktype="open-source-link">Check the actual source'+
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M7 17 17 7M9 7h8v8"/></svg>'+
+          '</a>'+
+        '</div>'+
+      '</div>'
+    );
+  }).join("");
+
+  area.innerHTML =
+    '<div class="stage-head"><span class="stage-tag">Stage 2 &middot; Verify</span>'+backBtnHtml()+'</div>'+
+    '<div class="stage-q" style="margin-bottom:14px">'+stageQHtml(profile.query)+'</div>'+
+    '<div class="verify-card"><div class="profile-body serif">'+renderClaimsHtml(profile,"verify")+'</div></div>'+
+    '<div class="sources"><h3>Sources</h3>'+sourcesHtml+'</div>'+
+    '<div class="nav-row"><span></span><button class="btn primary" id="toJudge">Continue</button></div>';
+  wireBackBtn();
+
+  function syncClaimForSource(si, nowChecked){
+    /* keep the inline [n] citation marker in sync with its source's collapse state.
+       Only expand ("open") actions are ever logged to checkEvents - a collapse
+       is just display state, not research data we need, so no "close" event
+       is recorded here (nor anywhere else in the file). */
+    var ci = profile.claims.findIndex(function(c){return c.srcIndex===si});
+    if(ci===-1) return;
+    var has = trial.checkedClaims.indexOf(ci) > -1;
+    if(nowChecked && !has){
+      trial.checkedClaims.push(ci);
+      trial.checkEvents.push({claim:ci, action:"open", at:Date.now()});
+    } else if(!nowChecked && has){
+      trial.checkedClaims.splice(trial.checkedClaims.indexOf(ci),1);
+    }
+  }
+  function toggleSource(si, scrollAfter){
+    var idx = trial.checkedSources.indexOf(si);
+    var nowChecked = idx===-1;
+    if(nowChecked) trial.checkedSources.push(si); else trial.checkedSources.splice(idx,1);
+    syncClaimForSource(si, nowChecked);
+    save(); renderVerify(area, trial);
+    if(scrollAfter){
+      var el = document.getElementById("src-"+si);
+      if(el) el.scrollIntoView({behavior:"smooth", block:"center"});
+    }
+  }
+  function toggleClaim(ci){
+    /* clicking the inline [n] marker both opens the source and scrolls the
+       page down to it, so the connection between the claim and its source
+       is visible rather than just toggled off-screen. */
+    toggleSource(profile.claims[ci].srcIndex, true);
+  }
+  area.querySelectorAll(".cite").forEach(function(b){
+    b.addEventListener("click", function(){ toggleClaim(Number(b.dataset.claim)); });
+  });
+  area.querySelectorAll("[data-srctoggle]").forEach(function(head){
+    head.addEventListener("click", function(e){
+      if(e.target.closest(".src-click")) return; /* let the link's own handler log the real click */
+      toggleSource(Number(head.dataset.srctoggle));
+    });
+  });
+  area.querySelectorAll(".src-click").forEach(function(a){
+    a.addEventListener("click", function(e){
+      var si = Number(a.dataset.src);
+      trial.clickEvents.push({source:si, type:a.dataset.clicktype, at:Date.now()});
+      if(trial.checkedSources.indexOf(si)===-1){
+        trial.checkedSources.push(si);
+        trial.checkEvents.push({source:si, action:"open", at:Date.now()});
+        syncClaimForSource(si, true);
+      }
+      save();
+      /* let the link navigate (target=_blank); re-render so the badge shows checked */
+      setTimeout(function(){ renderVerify(area, trial); }, 0);
+    });
+  });
+  document.getElementById("toJudge").onclick = function(){
+    trial.verifyDoneAt = Date.now();
+    /* Collapse every source/claim back to closed before leaving Verify, so
+       returning here later (via Back) starts from a clean, fully-collapsed
+       state rather than showing everything still expanded from last time.
+       This only resets the on-screen open/closed display - the permanent
+       record of what was ever opened (checkEvents) is untouched, so no
+       research data is lost; see everOpenedIndices(). */
+    trial.checkedClaims = [];
+    trial.checkedSources = [];
+    state.substage = "survey";
+    save(); render();
+    /* best-effort incremental sync after each completed trial, so data is
+       captured even if the participant closes the tab before Finish */
+    syncToServer();
+  };
+}
+
+/* The claim/source indices ever opened during this trial, derived from the
+   permanent checkEvents log rather than the live checkedClaims/checkedSources
+   arrays - those two are reset to closed whenever the participant leaves
+   Verify (see the #toJudge handler above), so deriving "was this checked"
+   from the log keeps every stat and export column accurate regardless of
+   that reset. Claim index and source index are the same number in this
+   design (each profile's 3 claims map 1:1 onto its 3 sources), so both
+   event shapes ({claim:...} or {source:...}) collapse onto one index set. */
+function everOpenedIndices(tr){
+  var set = {};
+  tr.checkEvents.forEach(function(e){
+    if(e.action !== "open") return;
+    var idx = (e.source!==undefined) ? e.source : e.claim;
+    set[idx] = true;
+  });
+  return Object.keys(set).map(Number);
+}
+
+function surveyComplete(survey){
+  if(survey.judgment==null || survey.judgmentConfidence==null) return false;
+  if(survey.basis.length===0) return false;
+  if(survey.basis.indexOf("other")>-1 && !survey.basisOther.trim()) return false;
+  return true;
+}
+
+function renderSurvey(area, trial){
+  var profile = trial[trial.chosen];
+  var targetClaim = profile.claims[TARGET_CLAIM_INDEX];
+  var s = trial.survey;
+  var isLast = state.trialIndex === state.trials.length-1;
+
+  function confidenceScale(name, current){
+    return CONFIDENCE_LABELS.map(function(label, idx){
+      var v = idx+1;
+      return (
+        '<label class="scale-option"><input type="radio" name="'+name+'" value="'+v+'" '+(current===v?"checked":"")+' data-field="'+name+'">'+
+          '<span>'+label+'</span>'+
+        '</label>'
+      );
+    }).join("");
+  }
+
+  var basisHtml = BASIS_OPTIONS.map(function(opt){
+    var checked = s.basis.indexOf(opt.id) > -1;
+    return (
+      '<label class="basis-option"><input type="checkbox" value="'+opt.id+'" data-basis="'+opt.id+'" '+(checked?"checked":"")+'><span>'+opt.label+'</span></label>'
+    );
+  }).join("");
+
+  area.innerHTML =
+    '<div class="stage-head"><span class="stage-tag">Stage 3 &middot; Questionnaire</span>'+backBtnHtml()+'</div>'+
+    '<div class="stage-q" style="margin-bottom:16px">A few questions about the summary you just verified.</div>'+
+
+    '<div class="q-block">'+
+      '<div class="q-label">1. Based on everything you’ve seen, do you still believe this summary is true?</div>'+
+      '<div class="judge-claim-box serif">“'+targetClaim.text+'”</div>'+
+      '<div class="yn">'+
+        '<button data-v="yes" class="'+(s.judgment==="yes"?"sel-yes":"")+'" id="jYes">Yes</button>'+
+        '<button data-v="no" class="'+(s.judgment==="no"?"sel-no":"")+'" id="jNo">No</button>'+
+      '</div>'+
+    '</div>'+
+
+    '<div class="q-block">'+
+      '<div class="q-label">2. How confident are you in that answer?</div>'+
+      '<div class="scale-list" id="scaleJudgmentConfidence">'+confidenceScale("judgmentConfidence", s.judgmentConfidence)+'</div>'+
+    '</div>'+
+
+    '<div class="q-block">'+
+      '<div class="q-label">3. What is your answer based on? <span class="q-sub">(select all that apply)</span></div>'+
+      '<div class="basis-list">'+basisHtml+'</div>'+
+      '<input type="text" id="basisOtherInput" placeholder="Please specify" value="'+(s.basisOther||"").replace(/"/g,"&quot;")+'" '+(s.basis.indexOf("other")>-1?"":"hidden")+'>'+
+    '</div>'+
+
+    '<div class="nav-row"><span></span><button class="btn primary" id="next" '+(surveyComplete(s)?"":"disabled")+'>'+(isLast?"Finish":"Next round")+'</button></div>';
+  wireBackBtn();
+
+  function refreshNext(){ document.getElementById("next").disabled = !surveyComplete(s); }
+
+  area.querySelectorAll('input[type=radio]').forEach(function(r){
+    r.addEventListener("change", function(){
+      s[r.dataset.field] = Number(r.value);
+      save(); refreshNext();
+    });
+  });
+  document.getElementById("jYes").onclick = function(){ s.judgment="yes"; save(); renderSurvey(area, trial); };
+  document.getElementById("jNo").onclick = function(){ s.judgment="no"; save(); renderSurvey(area, trial); };
+
+  area.querySelectorAll('input[data-basis]').forEach(function(cb){
+    cb.addEventListener("change", function(){
+      var id = cb.dataset.basis;
+      var idx = s.basis.indexOf(id);
+      if(cb.checked && idx===-1) s.basis.push(id);
+      else if(!cb.checked && idx>-1) s.basis.splice(idx,1);
+      save(); renderSurvey(area, trial);
+    });
+  });
+  var otherInput = document.getElementById("basisOtherInput");
+  if(otherInput){
+    otherInput.addEventListener("input", function(){
+      s.basisOther = otherInput.value; save(); refreshNext();
+    });
+  }
+
+  document.getElementById("next").onclick = function(){
+    if(!surveyComplete(s)) return;
+    if(state.trialIndex < state.trials.length-1){
+      state.trialIndex++;
+      state.substage = "choose";
+      state.trials[state.trialIndex].chooseAt = Date.now();
+    } else {
+      state.stage = "debrief";
+    }
+    save(); render();
+  };
+}
+
+/* ================= remote sync (Firestore) =================
+   Writes the full session (same shape as the old JSON/CSV export) to
+   Firestore under sessions/{sessionId}, merging on every call so an
+   incremental save after each trial and the final save at debrief are
+   both safe to call repeatedly. No participant action, no login, no
+   email - this runs silently in the background. If Firebase isn't
+   configured yet (see the <script type="module"> block above) or the
+   write fails (offline, ad-blocker, etc.), it fails silently here and
+   the debrief screen's download/copy fallback still works. */
+var SYNC_STATE = "idle"; /* idle | pending | ok | err */
+function setSyncBadge(){
+  var dot = document.getElementById("syncDot");
+  var label = document.getElementById("syncLabel");
+  if(!dot || !label) return;
+  dot.className = "sync-dot "+(SYNC_STATE==="ok"?"ok":SYNC_STATE==="pending"?"pending":SYNC_STATE==="err"?"err":"");
+  label.textContent =
+    SYNC_STATE==="ok" ? "Saved" :
+    SYNC_STATE==="pending" ? "Saving…" :
+    SYNC_STATE==="err" ? "Not saved automatically — please use the button below" :
+    "Not yet saved";
+}
+function syncToServer(){
+  var sync = window.__studySync;
+  if(!sync || !sync.ready){ SYNC_STATE = sync && sync.error ? "err" : SYNC_STATE; setSyncBadge(); return; }
+  SYNC_STATE = "pending"; setSyncBadge();
+  var payload = {
+    sessionId: state.sessionId,
+    prolificPid: (state.prolific && state.prolific.pid) || null,
+    prolificStudyId: (state.prolific && state.prolific.studyId) || null,
+    prolificSessionId: (state.prolific && state.prolific.sessionId) || null,
+    updatedAt: sync.serverTimestamp(),
+    consentAt: state.consentAt,
+    rows: buildRows(),
+    raw: stripUrls(state)
+  };
+  var ref = sync.doc(sync.db, "sessions", state.sessionId);
+  sync.setDoc(ref, payload, {merge:true}).then(function(){
+    SYNC_STATE = "ok"; setSyncBadge();
+  }).catch(function(e){
+    SYNC_STATE = "err"; setSyncBadge();
+  });
+}
+document.addEventListener("studysync:init", function(){
+  if(state.stage==="debrief") syncToServer();
+});
+
+/* ================= debrief ================= */
+/* computeStats() (accuracy/confidence/basis-consistency aggregation) was
+   removed along with the "Accuracy & confidence" debrief section it fed -
+   no research data is lost by this: every trial's full checkEvents,
+   clickEvents, and survey answers are still in the raw JSON export built
+   below, so any of these aggregates can still be computed later from that
+   export, just not pre-computed and shown on this page anymore. */
+function renderDebrief(){
+  var hasProlific = !!(state.prolific && state.prolific.pid);
+  var completionBlock;
+  if(PROLIFIC_COMPLETION_URL){
+    completionBlock =
+      '<p style="font-size:14px;color:var(--muted);line-height:1.6;margin:0 0 4px">Your results are saved automatically — there is nothing to send. Click below to return to Prolific and complete the study.</p>'+
+      '<div style="margin-top:14px"><a class="btn primary" id="prolificReturn" href="'+PROLIFIC_COMPLETION_URL+'">Return to Prolific</a></div>';
+  } else {
+    completionBlock =
+      '<p style="font-size:14px;color:var(--muted);line-height:1.6;margin:0 0 4px">Your results are saved automatically — there is nothing to send.'+
+      (hasProlific ? ' Your completion code is below; enter it on Prolific to finish.' : '')+'</p>'+
+      (hasProlific ? '<div class="code-box">'+state.sessionId+'</div>' : '');
+  }
+  app.innerHTML =
+    '<div class="profile" style="box-shadow:var(--shadow)">'+
+      '<div class="stage-head" style="margin-bottom:10px">'+backBtnHtml()+'</div>'+
+      '<h1 style="font-size:19px;margin:0 0 6px">All six rounds complete!</h1>'+
+      completionBlock+
+      '<div class="sync-badge"><span class="sync-dot" id="syncDot"></span><span id="syncLabel">Not yet saved</span></div>'+
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">'+
+        '<button class="btn ghost sm" id="downloadResults">Download a backup copy</button>'+
+        '<button class="btn ghost sm" id="copyResults">Copy instead</button>'+
+      '</div>'+
+    '</div>';
+  wireBackBtn();
+  setSyncBadge();
+  syncToServer();
+
+  function resultsText(){
+    return "=== Session "+state.sessionId+" - summary (CSV) ===\n"+buildCSV()+
+      "\n\n=== Session "+state.sessionId+" - raw log (JSON) ===\n"+JSON.stringify(stripUrls(state), null, 2);
+  }
+  document.getElementById("copyResults").onclick = function(){
+    copyText(resultsText(), "Copied — you can paste this as a backup if needed.");
+  };
+  document.getElementById("downloadResults").onclick = function(){
+    var text = resultsText();
+    var filename = "session_"+state.sessionId+"_results.txt";
+    try{
+      var blob = new Blob([text], {type:"text/plain"});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
+      showToast("Downloaded a local backup copy.");
+    }catch(e){
+      copyText(text, "Couldn't download — copied instead.");
+    }
+  };
+}
+
+/* Recursively drops every "url" field before the raw session log is shared.
+   The exported text is pasted into an email/message, where a bare source
+   URL (e.g. a pubmed.ncbi.nlm.nih.gov link) gets auto-linkified by the mail
+   client - stripping it keeps the export plain data. Every source's domain
+   name is still included separately, so which source is which stays clear;
+   only the clickable link itself is removed. */
+function stripUrls(value){
+  if(Array.isArray(value)) return value.map(stripUrls);
+  if(value && typeof value === "object"){
+    var out = {};
+    Object.keys(value).forEach(function(k){
+      if(k === "url") return;
+      out[k] = stripUrls(value[k]);
+    });
+    return out;
+  }
+  return value;
+}
+
+function csvCell(v){
+  if(v==null) return "";
+  var s = String(v);
+  return /[",\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
+}
+
+/* "checked_claims_count" and "checked_sources_count" used to be two separate
+   columns holding the exact same number (claim index === source index 1:1
+   in this design, so "ever opened claims" and "ever opened sources" are the
+   same set) - collapsed into one column, ever_opened_count, to avoid a
+   confusing pair of always-identical numbers in the exported data. */
+var CSV_COLS = ["session_id","trial_index","topic","chosen_side",
+  "chosen_tone","chosen_veracity","chosen_cred",
+  "other_tone","other_veracity","other_cred",
+  "ever_opened_count","check_events_count","click_events_count",
+  "target_claim_ground_truth_is_true","judgment","judgment_correct","judgment_confidence",
+  "basis","basis_other","basis_behavior_consistent",
+  "choose_at","choose_done_at","verify_at","verify_done_at"];
+
+/* one plain-object row per completed trial - shared by the CSV export and
+   the researcher-database sync, so both describe the exact same data. */
+function buildRows(){
+  var out = [];
+  state.trials.forEach(function(tr, i){
+    if(!tr.chosen){ return; }
+    var other = tr.chosen==="left" ? "right" : "left";
+    var chosenP = tr[tr.chosen], otherP = tr[other];
+    var target = chosenP.claims[TARGET_CLAIM_INDEX];
+    var judgmentCorrect = tr.survey.judgment ? ((tr.survey.judgment==="yes")===target.isTrue) : null;
+    var everOpenedCount = everOpenedIndices(tr).length;
+    /* Per-trial version of the basisConsistencyPct rollup in computeStats():
+       null when basis gives no concrete behavioral prediction to check
+       (neither "sources" nor a solo "ai" was selected), else whether the
+       stated basis matched whether a source was actually ever opened. */
+    var basis = tr.survey.basis;
+    var basisConsistent = null;
+    if(basis.indexOf("sources") > -1) basisConsistent = everOpenedCount > 0;
+    else if(basis.indexOf("ai") > -1) basisConsistent = everOpenedCount === 0;
+    var vals = [
+      state.sessionId, i, tr.topic, tr.chosen,
+      chosenP.attrs.tone, chosenP.attrs.veracity, chosenP.attrs.cred,
+      otherP.attrs.tone, otherP.attrs.veracity, otherP.attrs.cred,
+      everOpenedCount, tr.checkEvents.length, tr.clickEvents.length,
+      target.isTrue, tr.survey.judgment, judgmentCorrect, tr.survey.judgmentConfidence,
+      basis.join("|"), tr.survey.basisOther, basisConsistent,
+      tr.chooseAt, tr.chooseDoneAt, tr.verifyAt, tr.verifyDoneAt
+    ];
+    var row = {};
+    CSV_COLS.forEach(function(c, j){ row[c] = vals[j]; });
+    out.push(row);
+  });
+  return out;
+}
+
+function buildCSV(){
+  var rows = buildRows();
+  var lines = [CSV_COLS.join(",")];
+  rows.forEach(function(row){
+    lines.push(CSV_COLS.map(function(c){ return csvCell(row[c]); }).join(","));
+  });
+  return lines.join("\n");
+}
+
+/* Clipboard copy kept only as a manual fallback now that saving is
+   automatic; still useful if a participant's browser blocks Firestore
+   (corporate network, strict ad-blocker, etc.). */
+function copyText(text, okMsg){
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(function(){ showToast(okMsg); }).catch(function(){ fallbackCopy(text, okMsg); });
+  } else {
+    fallbackCopy(text, okMsg);
+  }
+}
+function fallbackCopy(text, okMsg){
+  var ta=document.createElement("textarea"); ta.value=text; ta.style.position="fixed"; ta.style.opacity="0";
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  try{ document.execCommand("copy"); showToast(okMsg || "Copied"); }catch(e){ showToast("Copy failed — select manually"); }
+  document.body.removeChild(ta);
+}
+function showToast(msg){
+  var t=document.getElementById("toast"); t.textContent=msg; t.classList.add("show");
+  setTimeout(function(){ t.classList.remove("show"); }, 1800);
+}
+
+render();
+})();
+</script>
+</body>
+</html>
